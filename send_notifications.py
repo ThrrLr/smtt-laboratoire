@@ -52,7 +52,8 @@ YOUTUBE_FEED_URL = (
     + YOUTUBE_CHANNEL_ID
 )
 
-# Facebook : API Graph Meta
+# Facebook : le secret GitHub contient le jeton du système utilisateur
+# "SMTT Server". Le jeton propre à la page est récupéré via /me/accounts.
 FACEBOOK_PAGE_ID = "1091094834343855"
 FACEBOOK_PAGE_ACCESS_TOKEN = os.environ.get(
     "FACEBOOK_PAGE_ACCESS_TOKEN", ""
@@ -411,19 +412,21 @@ def surveiller_facebook():
     print("Surveillance Facebook SMTT via Meta démarrée.")
 
     try:
-        parametres = urllib.parse.urlencode({
-            "fields": "id,message,created_time,permalink_url,is_published",
-            "limit": 25
+        # Étape 1 : le jeton stocké dans GitHub est celui de SMTT Server.
+        # On demande à Meta les pages accessibles par ce système utilisateur.
+        parametres_comptes = urllib.parse.urlencode({
+            "fields": "id,name,access_token",
+            "limit": 100
         })
 
-        url_api = (
+        url_comptes = (
             f"https://graph.facebook.com/"
-            f"{FACEBOOK_GRAPH_API_VERSION}/"
-            f"{FACEBOOK_PAGE_ID}/feed?{parametres}"
+            f"{FACEBOOK_GRAPH_API_VERSION}/me/accounts?"
+            f"{parametres_comptes}"
         )
 
-        requete = urllib.request.Request(
-            url_api,
+        requete_comptes = urllib.request.Request(
+            url_comptes,
             headers={
                 "User-Agent": "Mozilla/5.0",
                 "Authorization": (
@@ -432,7 +435,95 @@ def surveiller_facebook():
             }
         )
 
-        with urllib.request.urlopen(requete, timeout=30) as reponse:
+        with urllib.request.urlopen(
+            requete_comptes,
+            timeout=30
+        ) as reponse:
+            resultat_comptes = json.loads(
+                reponse.read().decode("utf-8")
+            )
+
+        pages = resultat_comptes.get("data", [])
+
+        print(
+            len(pages),
+            "page(s) retournée(s) par Meta pour le jeton SMTT Server."
+        )
+
+        page_trouvee = next(
+            (
+                page for page in pages
+                if str(page.get("id", "")) == FACEBOOK_PAGE_ID
+            ),
+            None
+        )
+
+        if not page_trouvee:
+            noms_pages = [
+                str(page.get("name") or "Page sans nom")
+                for page in pages
+            ]
+
+            print(
+                "Erreur Facebook : la page SMTT "
+                "n'apparaît pas dans /me/accounts."
+            )
+
+            if noms_pages:
+                print(
+                    "Pages accessibles avec ce jeton :",
+                    ", ".join(noms_pages)
+                )
+            else:
+                print(
+                    "Meta n'a retourné aucune page pour ce jeton."
+                )
+
+            return
+
+        jeton_page = str(
+            page_trouvee.get("access_token") or ""
+        ).strip()
+
+        if not jeton_page:
+            print(
+                "Erreur Facebook : Meta reconnaît la page "
+                "mais ne fournit pas de jeton propre à cette page."
+            )
+            return
+
+        print(
+            "Page SMTT reconnue par Meta :",
+            page_trouvee.get("name", "Stade Montois Tennis de Table")
+        )
+        print("Jeton propre à la page récupéré.")
+
+        # Étape 2 : lecture des publications de la page avec son jeton.
+        # L'arête /posts ne récupère que les publications de la Page :
+        # les likes et les commentaires ne sont pas traités comme des posts.
+        parametres_posts = urllib.parse.urlencode({
+            "fields": "id,message,created_time,permalink_url,is_published",
+            "limit": 25
+        })
+
+        url_posts = (
+            f"https://graph.facebook.com/"
+            f"{FACEBOOK_GRAPH_API_VERSION}/"
+            f"{FACEBOOK_PAGE_ID}/posts?{parametres_posts}"
+        )
+
+        requete_posts = urllib.request.Request(
+            url_posts,
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Authorization": "Bearer " + jeton_page
+            }
+        )
+
+        with urllib.request.urlopen(
+            requete_posts,
+            timeout=30
+        ) as reponse:
             resultat_api = json.loads(
                 reponse.read().decode("utf-8")
             )
